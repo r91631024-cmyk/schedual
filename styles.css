@@ -71,6 +71,26 @@ h3 { font-size: 0.95rem; }
 .stats { font-size: 0.92rem; font-weight: 700; color: var(--ink); }
 .logo { display: grid; flex: 0 0 auto; }
 
+.account {
+  align-self: center;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--accent-dark);
+}
+
+.steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.token-link { color: var(--accent); font-weight: 700; }
+
+.form-error { color: var(--danger); font-size: 0.92rem; }
+
 .header-actions, .cal-actions, .todo-actions, .dialog-actions {
   display: flex;
   flex-wrap: wrap;

@@ -49,6 +49,13 @@ var Schedual = (function () {
     return value === true || value === 1 || value === "true";
   }
 
+  function normalizeStamp(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return "";
+    var time = Date.parse(value);
+    if (isNaN(time)) return "";
+    return new Date(time).toISOString();
+  }
+
   function sanitize(raw, now) {
     if (!raw || typeof raw !== "object") return null;
     if (typeof raw.text !== "string") return null;
@@ -63,8 +70,51 @@ var Schedual = (function () {
       text: text,
       createdDate: createdDate,
       dueDate: dueDate,
-      done: asDone(raw.done)
+      done: asDone(raw.done),
+      updatedAt: normalizeStamp(raw.updatedAt)
     };
+  }
+
+  function mergeSnapshots(local, remote) {
+    var deletedAt = {};
+    function collectDeleted(list) {
+      (list || []).forEach(function (item) {
+        if (!item || typeof item.id !== "string") return;
+        var at = normalizeStamp(item.at);
+        if (!at) return;
+        if (!deletedAt[item.id] || deletedAt[item.id] < at) deletedAt[item.id] = at;
+      });
+    }
+    collectDeleted(local && local.deleted);
+    collectDeleted(remote && remote.deleted);
+
+    var byId = {};
+    function collectTodos(list) {
+      (list || []).forEach(function (item) {
+        var todo = sanitize(item);
+        if (!todo) return;
+        var previous = byId[todo.id];
+        if (!previous || (todo.updatedAt || "") >= (previous.updatedAt || "")) byId[todo.id] = todo;
+      });
+    }
+    collectTodos(local && local.todos);
+    collectTodos(remote && remote.todos);
+
+    var todos = [];
+    Object.keys(byId).forEach(function (id) {
+      var todo = byId[id];
+      if (deletedAt[id] && deletedAt[id] >= (todo.updatedAt || "")) return;
+      todos.push(todo);
+    });
+    var deleted = Object.keys(deletedAt).map(function (id) {
+      return { id: id, at: deletedAt[id] };
+    });
+    deleted.sort(function (a, b) {
+      if (a.at === b.at) return a.id < b.id ? -1 : 1;
+      return a.at < b.at ? -1 : 1;
+    });
+    if (deleted.length > 500) deleted = deleted.slice(deleted.length - 500);
+    return { todos: todos, deleted: deleted };
   }
 
   function dueStatus(todo, today) {
@@ -128,6 +178,8 @@ var Schedual = (function () {
     monthKey: monthKey,
     uid: uid,
     sanitize: sanitize,
+    normalizeStamp: normalizeStamp,
+    mergeSnapshots: mergeSnapshots,
     dueStatus: dueStatus,
     badgeFor: badgeFor,
     matchesFilter: matchesFilter,

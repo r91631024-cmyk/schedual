@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f4f1ea">
-  <meta name="description" content="個人待辦與行事曆。資料存在瀏覽器，可匯出 JSON 備份與匯入還原。">
+  <meta name="description" content="個人待辦與行事曆。登入 GitHub 後，各裝置都會看到同一份最新資料。">
   <title>個人待辦與行事曆</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f6e64'/%3E%3Crect x='7' y='8' width='18' height='16' rx='2' fill='white'/%3E%3Cpath d='M7 13h18' stroke='%230f6e64' stroke-width='2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
@@ -25,11 +25,14 @@
         </span>
         <div class="brand-text">
           <h1>個人待辦與行事曆</h1>
-          <p class="sub">事項會自動存在這台瀏覽器，重新整理也不會消失。</p>
+          <p class="sub" id="sync-note">尚未登入。這台瀏覽器會先記住事項；登入 GitHub 後，其他裝置也能看到同一份最新資料。</p>
           <p id="stats" class="stats"></p>
         </div>
       </div>
       <div class="header-actions">
+        <span id="account-label" class="account" hidden></span>
+        <button type="button" class="btn" id="login-btn">登入 GitHub</button>
+        <button type="button" class="btn secondary" id="logout-btn" hidden>登出</button>
         <button type="button" class="btn secondary" id="export-btn">匯出 JSON 備份</button>
         <button type="button" class="btn secondary" id="import-btn">匯入還原</button>
         <input id="import-file" type="file" accept="application/json,.json" hidden>
@@ -104,7 +107,7 @@
       </section>
     </main>
 
-    <footer class="foot">資料只存在這台瀏覽器，不會上傳到伺服器。換電腦或手機前，請先按「匯出 JSON 備份」，到另一台再按「匯入還原」。</footer>
+    <footer class="foot">登入後，清單存在你的 GitHub 帳號（非公開 Gist），不會寫進這個公開專案。權杖只留在這台瀏覽器。換裝置時，用同一個 GitHub 帳號再登入一次即可。</footer>
   </div>
 
   <dialog id="day-dialog" aria-labelledby="day-title">
@@ -163,8 +166,30 @@
     </form>
   </dialog>
 
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <form id="login-form" action="#" method="post" autocomplete="off">
+      <div class="dialog-head">
+        <h2 id="login-title">登入 GitHub</h2>
+        <button type="button" class="btn secondary" id="login-cancel">取消</button>
+      </div>
+      <ol class="steps">
+        <li>建立一支傳統權杖（classic），只勾選 <strong>gist</strong>。如果進到細分權限頁面，請改選 Generate new token (classic)。</li>
+        <li>複製權杖後貼到下面。它只存在這台瀏覽器，不會放到網頁程式裡。</li>
+        <li>換電腦或手機時，用同一個 GitHub 帳號再登入一次，就會看到最新清單。</li>
+      </ol>
+      <p><a class="token-link" href="https://github.com/settings/tokens/new?scopes=gist&amp;description=%E5%BE%85%E8%BE%A6%E8%A1%8C%E4%BA%8B%E6%9B%86%E5%90%8C%E6%AD%A5" target="_blank" rel="noopener">開啟 GitHub 建立權杖</a></p>
+      <label class="field" for="login-token">
+        <span>GitHub 權杖</span>
+        <input id="login-token" type="password" autocomplete="off" spellcheck="false" required placeholder="貼上 ghp_ 開頭的權杖">
+      </label>
+      <p id="login-error" class="form-error" hidden></p>
+      <button class="btn block" type="submit">登入並同步</button>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script src="logic.js"></script>
+  <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 "use strict";
 
 (function () {
-  if (typeof Schedual === "undefined") {
+  if (typeof Schedual === "undefined" || typeof SchedualSync === "undefined") {
     alert("頁面腳本沒有完整載入。");
     return;
   }
@@ -10,6 +10,13 @@
   var UI_KEY = "schedual.ui.v1";
 
   var todos = [];
+  var deleted = [];
+  var booting = true;
+  var syncing = false;
+  var syncQueued = false;
+  var syncMode = "";
+  var syncTimer = 0;
+  var pollTimer = 0;
   var filter = "all";
   var view = "list";
   var now = new Date();
@@ -39,6 +46,15 @@
   var prevMonthBtn = document.getElementById("prev-month");
   var nextMonthBtn = document.getElementById("next-month");
   var todayMonthBtn = document.getElementById("today-month");
+  var syncNote = document.getElementById("sync-note");
+  var accountLabel = document.getElementById("account-label");
+  var loginBtn = document.getElementById("login-btn");
+  var logoutBtn = document.getElementById("logout-btn");
+  var loginDialog = document.getElementById("login-dialog");
+  var loginForm = document.getElementById("login-form");
+  var loginToken = document.getElementById("login-token");
+  var loginError = document.getElementById("login-error");
+  var loginCancel = document.getElementById("login-cancel");
   var exportBtn = document.getElementById("export-btn");
   var importBtn = document.getElementById("import-btn");
   var importFile = document.getElementById("import-file");
@@ -114,18 +130,150 @@
     return cleaned;
   }
 
-  function loadTodos() {
-    var raw = readJson(STORAGE_KEY, []);
-    if (!Array.isArray(raw)) return [];
-    return adopt(raw);
+  function cleanDeleted(list) {
+    var latest = {};
+    (list || []).forEach(function (item) {
+      if (!item || typeof item.id !== "string") return;
+      var at = Schedual.normalizeStamp(item.at);
+      if (!at) return;
+      if (!latest[item.id] || latest[item.id] < at) latest[item.id] = at;
+    });
+    return Object.keys(latest).map(function (id) {
+      return { id: id, at: latest[id] };
+    });
   }
 
-  function saveTodos() {
+  function loadState() {
+    var raw = readJson(STORAGE_KEY, { todos: [], deleted: [] });
+    var todoList = Array.isArray(raw) ? raw : (raw && raw.todos) || [];
+    var deletedList = Array.isArray(raw) ? [] : (raw && raw.deleted) || [];
+    return {
+      todos: adopt(todoList),
+      deleted: cleanDeleted(deletedList)
+    };
+  }
+
+  function snapshot() {
+    return { todos: todos, deleted: deleted };
+  }
+
+  function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot()));
     } catch (error) {
       alert("無法儲存到瀏覽器，可能是儲存空間不足。");
     }
+  }
+
+  function saveTodos() {
+    persist();
+    if (!booting) scheduleSync();
+  }
+
+  function stampTodo(todo) {
+    todo.updatedAt = new Date().toISOString();
+  }
+
+  function sameSnapshot(left, right) {
+    return JSON.stringify(left.todos) === JSON.stringify(right.todos) &&
+      JSON.stringify(left.deleted) === JSON.stringify(right.deleted);
+  }
+
+  function setSyncStatus(message) {
+    syncMode = message;
+    renderAccount();
+  }
+
+  function explainSyncError(error) {
+    if (error && error.status === 401) {
+      SchedualSync.logout();
+      stopPolling();
+      renderAccount();
+    }
+    setSyncStatus(error && error.message ? error.message : "同步失敗");
+    showToast(error && error.message ? error.message : "同步失敗");
+  }
+
+  function finishSync() {
+    syncing = false;
+    if (syncQueued) {
+      syncQueued = false;
+      pushSync();
+    }
+  }
+
+  function pushSync() {
+    if (!SchedualSync.token()) return;
+    if (syncing) {
+      syncQueued = true;
+      return;
+    }
+    syncing = true;
+    setSyncStatus("同步中…");
+    var local = snapshot();
+    SchedualSync.readSnapshot().then(function (remote) {
+      var merged = Schedual.mergeSnapshots(local, remote || { todos: [], deleted: [] });
+      todos = merged.todos;
+      deleted = merged.deleted;
+      persist();
+      render();
+      return SchedualSync.writeSnapshot(merged);
+    }).then(function () {
+      setSyncStatus("已同步");
+    }).catch(explainSyncError).then(finishSync);
+  }
+
+  function pullSync() {
+    if (!SchedualSync.token() || syncing) return Promise.resolve();
+    syncing = true;
+    setSyncStatus("正在讀取最新資料…");
+    return SchedualSync.readSnapshot().then(function (remote) {
+      var merged = Schedual.mergeSnapshots(snapshot(), remote || { todos: [], deleted: [] });
+      var remoteChanged = !sameSnapshot(merged, remote || { todos: [], deleted: [] });
+      todos = merged.todos;
+      deleted = merged.deleted;
+      persist();
+      render();
+      setSyncStatus(remoteChanged ? "同步中…" : "已同步");
+      if (remoteChanged) return SchedualSync.writeSnapshot(merged).then(function () {
+        setSyncStatus("已同步");
+      });
+    }).catch(explainSyncError).then(finishSync);
+  }
+
+  function scheduleSync() {
+    if (!SchedualSync.token()) return;
+    window.clearTimeout(syncTimer);
+    syncTimer = window.setTimeout(pushSync, 600);
+  }
+
+  function startPolling() {
+    stopPolling();
+    if (!SchedualSync.token()) return;
+    pollTimer = window.setInterval(function () {
+      if (document.visibilityState !== "hidden") pullSync();
+    }, 20000);
+  }
+
+  function stopPolling() {
+    window.clearInterval(pollTimer);
+    pollTimer = 0;
+  }
+
+  function renderAccount() {
+    var name = SchedualSync.user();
+    var signedIn = !!SchedualSync.token() && !!name;
+    loginBtn.hidden = signedIn;
+    logoutBtn.hidden = !signedIn;
+    accountLabel.hidden = !signedIn;
+    accountLabel.textContent = signedIn ? ("GitHub · " + name) : "";
+    if (!signedIn) {
+      syncNote.textContent = "尚未登入。這台瀏覽器會先記住事項；登入 GitHub 後，其他裝置也能看到同一份最新資料。";
+      return;
+    }
+    syncNote.textContent = syncMode
+      ? ("已登入 " + name + " · " + syncMode)
+      : ("已登入 " + name + "。資料存在你的 GitHub，其他裝置登入後會看到最新清單。");
   }
 
   function saveUi() {
@@ -295,6 +443,7 @@
     panelList.hidden = view !== "list";
     panelCalendar.hidden = view !== "calendar";
     stats.textContent = "共 " + todos.length + " 筆 · 未處理 " + openCount + " 筆";
+    renderAccount();
   }
 
   function render() {
@@ -313,6 +462,7 @@
     var todo = findTodo(id);
     if (!todo) return;
     todo.done = !todo.done;
+    stampTodo(todo);
     saveTodos();
     render();
   }
@@ -324,6 +474,8 @@
     if (preview.length > 80) preview = preview.slice(0, 80) + "…";
     if (!window.confirm("確定要刪除這筆事項嗎？\n\n" + preview + "\n\n刪除後無法復原。")) return false;
     todos = todos.filter(function (item) { return item.id !== id; });
+    deleted.push({ id: id, at: new Date().toISOString() });
+    if (deleted.length > 500) deleted = deleted.slice(deleted.length - 500);
     saveTodos();
     render();
     showToast("已刪除");
@@ -337,13 +489,15 @@
   }
 
   function addTodo(data) {
-    todos.push({
+    var created = {
       id: Schedual.uid(),
       text: data.text,
       createdDate: data.createdDate,
       dueDate: data.dueDate,
       done: false
-    });
+    };
+    stampTodo(created);
+    todos.push(created);
     rememberMonth(data.dueDate);
     saveTodos();
     render();
@@ -356,6 +510,7 @@
     todo.text = data.text;
     todo.createdDate = data.createdDate;
     todo.dueDate = data.dueDate;
+    stampTodo(todo);
     rememberMonth(data.dueDate);
     saveTodos();
     render();
@@ -478,6 +633,15 @@
         if (list.length && !cleaned.length) throw new Error("empty");
         var ok = window.confirm("將以備份檔中的 " + cleaned.length + " 筆事項取代目前的 " + todos.length + " 筆，確定要還原嗎？");
         if (!ok) return;
+        var now = new Date().toISOString();
+        var incoming = {};
+        cleaned.forEach(function (todo) {
+          incoming[todo.id] = true;
+          if (!todo.updatedAt) todo.updatedAt = now;
+        });
+        todos.forEach(function (todo) {
+          if (!incoming[todo.id]) deleted.push({ id: todo.id, at: now });
+        });
         todos = cleaned;
         saveTodos();
         render();
@@ -592,9 +756,52 @@
     closeOnBackdrop(dayDialog);
     closeOnBackdrop(editDialog);
 
+    loginBtn.addEventListener("click", function () {
+      loginError.hidden = true;
+      loginToken.value = "";
+      if (!loginDialog.open) loginDialog.showModal();
+      window.setTimeout(function () { loginToken.focus(); }, 0);
+    });
+    loginCancel.addEventListener("click", function () { loginDialog.close(); });
+    closeOnBackdrop(loginDialog);
+    loginForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      loginError.hidden = true;
+      var submit = loginForm.querySelector("button[type='submit']");
+      submit.disabled = true;
+      SchedualSync.login(loginToken.value).then(function () {
+        loginToken.value = "";
+        loginDialog.close();
+        booting = false;
+        startPolling();
+        return pullSync();
+      }).then(function () {
+        showToast("已登入，資料已同步");
+      }).catch(function (error) {
+        loginError.textContent = error && error.message ? error.message : "登入失敗";
+        loginError.hidden = false;
+      }).then(function () {
+        submit.disabled = false;
+        renderAccount();
+      });
+    });
+    logoutBtn.addEventListener("click", function () {
+      if (!window.confirm("確定要登出嗎？\n\n這台裝置會留下目前的清單，但不再和 GitHub 同步。")) return;
+      SchedualSync.logout();
+      stopPolling();
+      window.clearTimeout(syncTimer);
+      setSyncStatus("");
+      showToast("已登出");
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") pullSync();
+    });
+
     window.addEventListener("storage", function (event) {
       if (event.key !== STORAGE_KEY) return;
-      todos = loadTodos();
+      var state = loadState();
+      todos = state.todos;
+      deleted = state.deleted;
       render();
     });
   }
@@ -604,9 +811,25 @@
     filter = savedUi.filter;
   }
   if (savedUi && (savedUi.view === "list" || savedUi.view === "calendar")) view = savedUi.view;
-  todos = loadTodos();
-  var stored = readJson(STORAGE_KEY, []);
-  if (JSON.stringify(stored) !== JSON.stringify(todos)) saveTodos();
+  var state = loadState();
+  todos = state.todos;
+  deleted = state.deleted;
+  todos.forEach(function (todo) {
+    if (!todo.updatedAt) stampTodo(todo);
+  });
+  var stored = readJson(STORAGE_KEY, null);
+  if (JSON.stringify(stored) !== JSON.stringify(snapshot())) persist();
   bind();
   render();
+  if (SchedualSync.token()) {
+    if (!SchedualSync.user()) {
+      SchedualSync.login(SchedualSync.token()).catch(function () { renderAccount(); });
+    }
+    startPolling();
+    pullSync().then(function () {
+      booting = false;
+    });
+  } else {
+    booting = false;
+  }
 })();
