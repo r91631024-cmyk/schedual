@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f1ea">
+  <meta name="description" content="個人待辦與行事曆。資料存在瀏覽器，可匯出 JSON 備份與匯入還原。">
+  <title>個人待辦與行事曆</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f6e64'/%3E%3Crect x='7' y='8' width='18' height='16' rx='2' fill='white'/%3E%3Cpath d='M7 13h18' stroke='%230f6e64' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <noscript><p class="noscript">請啟用 JavaScript，這個待辦系統才能運作。</p></noscript>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="36" height="36">
+            <rect width="32" height="32" rx="10" fill="#0f6e64"/>
+            <rect x="7" y="8" width="18" height="16" rx="3" fill="#ffffff"/>
+            <path d="M7 13h18" stroke="#0f6e64" stroke-width="2"/>
+            <path d="M12 6v4M20 6v4" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>個人待辦與行事曆</h1>
+          <p class="sub">事項會自動存在這台瀏覽器，重新整理也不會消失。</p>
+          <p id="stats" class="stats"></p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn secondary" id="export-btn">匯出 JSON 備份</button>
+        <button type="button" class="btn secondary" id="import-btn">匯入還原</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card composer" aria-labelledby="composer-title">
+        <h2 id="composer-title">新增事項</h2>
+        <form id="create-form" action="#" method="post" autocomplete="off">
+          <label class="field" for="create-text">
+            <span>事項內容（必填）</span>
+            <textarea id="create-text" name="text" required placeholder="例如：週五前把報告寄出，並附上附件"></textarea>
+          </label>
+          <div class="split">
+            <label class="field" for="create-date">
+              <span>填入日期（必填）</span>
+              <input id="create-date" name="created" type="date" required>
+            </label>
+            <label class="field" for="create-due">
+              <span>結束日期（選填）</span>
+              <input id="create-due" name="due" type="date">
+            </label>
+          </div>
+          <button class="btn block" type="submit">新增事項</button>
+        </form>
+      </section>
+
+      <section class="card board" aria-label="事項列表">
+        <div class="toolbar">
+          <div class="seg" role="group" aria-label="檢視模式">
+            <button type="button" id="view-list" aria-pressed="true">清單檢視</button>
+            <button type="button" id="view-calendar" aria-pressed="false">月曆檢視</button>
+          </div>
+          <div class="seg" role="group" aria-label="狀態篩選">
+            <button type="button" id="filter-all" aria-pressed="true">全部</button>
+            <button type="button" id="filter-open" aria-pressed="false">未處理</button>
+            <button type="button" id="filter-done" aria-pressed="false">已處理</button>
+          </div>
+        </div>
+        <p class="note">依結束日期由近到遠排列。已過期與今天到期會加上醒目標籤，篩選會同時作用於清單與月曆。</p>
+
+        <section id="panel-list" aria-label="清單檢視">
+          <div id="list-root" class="stack"></div>
+        </section>
+
+        <section id="panel-calendar" aria-label="月曆檢視" hidden>
+          <div class="cal-nav">
+            <div>
+              <h2 id="calendar-title">月曆</h2>
+              <p id="calendar-count" class="note"></p>
+            </div>
+            <div class="cal-actions">
+              <button type="button" class="btn secondary" id="prev-month">上個月</button>
+              <button type="button" class="btn secondary" id="today-month">今天</button>
+              <button type="button" class="btn secondary" id="next-month">下個月</button>
+            </div>
+          </div>
+          <p class="scroll-hint">畫面較窄時，可左右滑動月曆。</p>
+          <div class="calendar-scroll">
+            <div class="weekday-row" aria-hidden="true">
+              <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="weekend">六</span><span class="weekend">日</span>
+            </div>
+            <div id="calendar-grid" class="calendar-grid"></div>
+          </div>
+          <section id="undated-wrap" class="undated" hidden>
+            <h3>未設定結束日期</h3>
+            <p class="note">這些事項沒有結束日期，不會出現在月曆格子裡。</p>
+            <div id="undated-root" class="stack"></div>
+          </section>
+        </section>
+      </section>
+    </main>
+
+    <footer class="foot">資料只存在這台瀏覽器，不會上傳到伺服器。換電腦或手機前，請先按「匯出 JSON 備份」，到另一台再按「匯入還原」。</footer>
+  </div>
+
+  <dialog id="day-dialog" aria-labelledby="day-title">
+    <form id="day-form" action="#" method="post" autocomplete="off">
+      <div class="dialog-head">
+        <h2 id="day-title">日期</h2>
+        <button type="button" class="btn secondary" id="day-close">關閉</button>
+      </div>
+      <div id="day-list" class="stack"></div>
+      <div class="subform">
+        <h3>在這一天新增</h3>
+        <label class="field" for="day-text">
+          <span>事項內容（必填）</span>
+          <textarea id="day-text" required placeholder="寫下這一天要做的事"></textarea>
+        </label>
+        <div class="split">
+          <label class="field" for="day-created">
+            <span>填入日期（必填）</span>
+            <input id="day-created" type="date" required>
+          </label>
+          <label class="field" for="day-due">
+            <span>結束日期</span>
+            <input id="day-due" type="date">
+          </label>
+        </div>
+        <button class="btn block" type="submit">新增到這一天</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="edit-dialog" aria-labelledby="edit-title">
+    <form id="edit-form" action="#" method="post" autocomplete="off">
+      <div class="dialog-head">
+        <h2 id="edit-title">編輯事項</h2>
+        <button type="button" class="btn secondary" id="edit-cancel">取消</button>
+      </div>
+      <input type="hidden" id="edit-id">
+      <label class="field" for="edit-text">
+        <span>事項內容（必填）</span>
+        <textarea id="edit-text" required></textarea>
+      </label>
+      <div class="split">
+        <label class="field" for="edit-created">
+          <span>填入日期（必填）</span>
+          <input id="edit-created" type="date" required>
+        </label>
+        <label class="field" for="edit-due">
+          <span>結束日期（選填）</span>
+          <input id="edit-due" type="date">
+        </label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger" id="edit-delete">刪除</button>
+        <button class="btn" type="submit">儲存變更</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="logic.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
